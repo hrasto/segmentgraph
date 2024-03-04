@@ -155,11 +155,11 @@ class SegmentationGraph(nx.DiGraph):
         pass
 
 class AbstractNGramModelGraph(SegmentationGraph):
-    delimiter = ' - '
+    ngram_delimiter = ' - '
 
     def _weigh_edge(self, node1, node2, attribs): 
         if type(node2)==tuple: 
-            labels = self._node[node2]['label'].split(self.delimiter)
+            labels = self._node[node2]['label'].split(self.ngram_delimiter)
             pivot, context = labels[-1], labels[:-1]
             context = [token_pad if element == self.source_token else element 
                        for element in context]
@@ -280,18 +280,18 @@ class SlowHigherOrderGramGraph(AbstractNGramModelGraph):
                     label_parts = [n1_lab, n2_lab]
                 else: 
                     new_idx = (n1[0], *n2)
-                    label_parts = [*n1_lab.split(self.delimiter), 
-                                   n2_lab.split(self.delimiter)[-1]]
+                    label_parts = [*n1_lab.split(self.ngram_delimiter), 
+                                   n2_lab.split(self.ngram_delimiter)[-1]]
                 
                 label_parts = [self._process_label_part(part) for part in label_parts]
-                new_label = self.delimiter.join(label_parts)
+                new_label = self.ngram_delimiter.join(label_parts)
                 is_inner = sum(self.is_source_or_sink(lp) for lp in label_parts) == 0                
                 gnew.add_node(new_idx, label=new_label, shape='box', is_inner=is_inner)
 
             new_source_token = tuple(f'{source_token}{order-i}' for i in range(order))
             new_sink_token = tuple(f'{sink_token}{i+1}' for i in range(order))
-            source_label = self.delimiter.join(new_source_token)
-            sink_label = self.delimiter.join(new_sink_token)
+            source_label = self.ngram_delimiter.join(new_source_token)
+            sink_label = self.ngram_delimiter.join(new_sink_token)
 
             gnew.add_node(new_source_token, label=source_label, is_inner=False, shape='circle', fontsize='1pt', fontcolor='white', style='filled', fillcolor='black')
             gnew.add_node(new_sink_token, label=sink_label, is_inner=False, shape='doublecircle', fontsize='1pt', fontcolor='white')
@@ -311,13 +311,13 @@ class SlowHigherOrderGramGraph(AbstractNGramModelGraph):
 
     def segment(self):
         labels, nodes, num_visited = super().segment()
-        labels = [label.split(SlowHigherOrderGramGraph.delimiter)[-1] for label in labels]
+        labels = [label.split(SlowHigherOrderGramGraph.ngram_delimiter)[-1] for label in labels]
         labels = [label for label in labels if not (self.is_sink(label) or self.is_source(label))]
         return labels, nodes, num_visited
     
     def segment_topn(self, n):
         for labels, nodes in super().segment_topn(n):
-            labels = [label.split(SlowHigherOrderGramGraph.delimiter)[-1] for label in labels]
+            labels = [label.split(SlowHigherOrderGramGraph.ngram_delimiter)[-1] for label in labels]
             labels = [label for label in labels if not (self.is_sink(label) or self.is_source(label))]
             yield labels, nodes
 
@@ -332,7 +332,8 @@ class SlowHigherOrderGramGraph(AbstractNGramModelGraph):
             return (_source_token, _sink_token)   
 
 class TrigramGraph(AbstractNGramModelGraph):
-    def __init__(self, sent, source_token=default_source_token, sink_token=default_sink_token, logscore_fn=None, incoming_graph_data=None, padding_left='_', padding_right=None, **attr):
+    def __init__(self, sent, source_token=default_source_token, sink_token=default_sink_token, logscore_fn=None, 
+                 padding_left='_', padding_right=None, delimiter='', incoming_graph_data=None, **attr):
         super().__init__(source_token, sink_token, incoming_graph_data, **attr)
         self.order=3
         if padding_right is None: 
@@ -372,23 +373,64 @@ class TrigramGraph(AbstractNGramModelGraph):
                     if self.is_source_or_sink(_node): 
                         continue
                     start = ord(_node[0])-self.charoffset
-                    sub_labs.append(''.join(sent[start:start+len(_node)]))
+                    sub_labs.append(delimiter.join(sent[start:start+len(_node)]))
                     
-                label = self.delimiter.join(sub_labs)
+                label = self.ngram_delimiter.join(sub_labs)
                 self._node[node]['label'] = label
 
     def segment(self):
         labels, idx, num_visited = super().segment()
-        labels = [lab.split(self.delimiter)[-1] for lab in labels[:-self.order+1]]
+        labels = [lab.split(self.ngram_delimiter)[-1] for lab in labels[:-self.order+1]]
         return labels, idx, num_visited
     
     def segment_topn(self, n):
         for labels, idx in super().segment_topn(n):
-            labels = [lab.split(self.delimiter)[-1] for lab in labels[:-self.order+1]]
+            labels = [lab.split(self.ngram_delimiter)[-1] for lab in labels[:-self.order+1]]
             yield labels, idx
 
 class BigramGraph(AbstractNGramModelGraph):
-    def __init__(self, sent, source_token=default_source_token, sink_token=default_sink_token, logscore_fn=None, incoming_graph_data=None, padding_left='_', padding_right=None, **attr):
+    """
+    Bigram graph
+
+    A Graph stores nodes and edges with optional data, or attributes.
+
+    Graphs hold undirected edges.  Self loops are allowed but multiple
+    (parallel) edges are not.
+
+    Nodes can be arbitrary (hashable) Python objects with optional
+    key/value attributes, except that `None` is not allowed as a node.
+
+    Edges are represented as links between nodes with optional
+    key/value attributes.
+
+    Parameters
+    ----------    
+    sent : input sentence
+        Sequence to segment.
+    source_token : Special beginning token. (optional) 
+        Defaults to default_source_token.
+    sink_token : Special end token. (optional)
+        Defaults to default_sink_token.
+    logscore_fn : Log-Scoring function. (optional)
+        Function that takes the arguments 'target' and 'context' where target is the token to predict and context is an (optional) iterable of tokens to condition the prediction on. Defaults to None.
+    padding_left : Left padding. (optional): 
+        Defaults to '_'.
+    padding_right : Right padding. (optional)
+        If none, then uses padding_left. Defaults to None.
+    delimiter : Delimiter used to join the tokens within a segment. (optional)
+        Defaults to ''.
+    incoming_graph_data : input graph (optional, default: None)
+        Data to initialize graph. If None (default) an empty
+        graph is created.  The data can be any format that is supported
+        by the to_networkx_graph() function, currently including edge list,
+        dict of dicts, dict of lists, NetworkX graph, 2D NumPy array, SciPy
+        sparse matrix, or PyGraphviz graph.
+    attr : keyword arguments, optional (default= no attributes)
+        Attributes to add to graph as key=value pairs.
+    """
+
+    def __init__(self, sent, source_token=default_source_token, sink_token=default_sink_token, logscore_fn=None, 
+                 padding_left='_', padding_right=None, delimiter='', incoming_graph_data=None, **attr):
         super().__init__(source_token, sink_token, incoming_graph_data, **attr)
         self.order=2
         if padding_right is None: 
@@ -423,19 +465,19 @@ class BigramGraph(AbstractNGramModelGraph):
                     if self.is_source_or_sink(_node): 
                         continue
                     start = ord(_node[0])-self.charoffset
-                    sub_labs.append(''.join(sent[start:start+len(_node)]))
+                    sub_labs.append(delimiter.join(sent[start:start+len(_node)]))
                     
-                label = self.delimiter.join(sub_labs)
+                label = self.ngram_delimiter.join(sub_labs)
                 self._node[node]['label'] = label
     
     def segment(self):
         labels, idx, num_visited = super().segment()
-        labels = [lab.split(self.delimiter)[-1] for lab in labels[:-self.order+1]]
+        labels = [lab.split(self.ngram_delimiter)[-1] for lab in labels[:-self.order+1]]
         return labels, idx, num_visited
     
     def segment_topn(self, n):
         for labels, idx in super().segment_topn(n):
-            labels = [lab.split(self.delimiter)[-1] for lab in labels[:-self.order+1]]
+            labels = [lab.split(self.ngram_delimiter)[-1] for lab in labels[:-self.order+1]]
             yield labels, idx
 
 class UnigramGraph(AbstractNGramModelGraph):
@@ -467,21 +509,22 @@ class UnigramGraph(AbstractNGramModelGraph):
                 start = ord(node[0])-self.charoffset
                 self._node[node]['label'] = sent[start:start+len(node)]
 
-def n_gram_graph(sent, order=1, fast=True, source_token=default_source_token, sink_token=default_sink_token, logscore_fn=None, nodes=None):
+def ngram_graph(sent, order=1, fast=True, source_token=default_source_token, sink_token=default_sink_token, logscore_fn=None, **kwargs):
     if fast: 
         if order == 1: 
-            return UnigramGraph(sent, source_token, sink_token, logscore_fn)
+            return UnigramGraph(sent, source_token, sink_token, logscore_fn, **kwargs)
         elif order == 2: 
-            return BigramGraph(sent, source_token, sink_token, logscore_fn)
+            return BigramGraph(sent, source_token, sink_token, logscore_fn, **kwargs)
         elif order == 3: 
-            return TrigramGraph(sent, source_token, sink_token, logscore_fn)
+            return TrigramGraph(sent, source_token, sink_token, logscore_fn, **kwargs)
         else: 
             raise Exception('unsupported order for fast implementation (only 1,2,3,4 are implemented)')
     else: 
+        print('Warning: using slow implementation.')
         if order == 1: 
-            return SlowUnigramGraph(sent, source_token, sink_token, logscore_fn, nodes)
+            return SlowUnigramGraph(sent, source_token, sink_token, logscore_fn, **kwargs)
         else: 
-            return SlowHigherOrderGramGraph(order, sent, source_token, sink_token, logscore_fn, nodes)
+            return SlowHigherOrderGramGraph(order, sent, source_token, sink_token, logscore_fn, **kwargs)
 
 """
 def make_unigram_graph(seq, source_token, sink_token):
